@@ -329,7 +329,7 @@ async function start() {
   $('#meEmail').textContent = me;
   const [{ data: acc }, { data: list, error }] = await Promise.all([
     sb.from('access').select('*').eq('email', me).maybeSingle(),
-    sb.from('teams').select('slug,name,parent,ancestors,leader,updated_at,clients:data->clients'),
+    sb.from('teams').select('slug,name,parent,ancestors,leader,updated_at,clients:data->clients,tree:data->tree'),
   ]);
   if (error) { show('pendingView'); $('#pendingEmail').textContent = me; return; }
   isAdmin = !!(acc && acc.is_admin);
@@ -352,7 +352,8 @@ function setPortal(p, slug) {
   portal = p; try { localStorage.setItem('ybm-portal', p); } catch (e) {}
   document.body.classList.remove('brand-hf', 'brand-mm'); document.body.classList.add('brand-' + p);
   $('#portalPick').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === p));
-  teams = allTeams.filter(t => inPortal(t, p));
+  // A team can sit in a different place for each client (bell sheets): use this client's parent and ancestors.
+  teams = order(allTeams.filter(t => inPortal(t, p)).map(t => t.tree && t.tree[p] ? { ...t, parent: t.tree[p].parent, ancestors: t.tree[p].ancestors } : t));
   const pick = $('#teamPick');
   pick.innerHTML = teams.map(t => `<option value="${esc(t.slug)}">${' '.repeat(t.ancestors.length)}${esc(t.name)}</option>`).join('');
   $('#teamPickWrap').hidden = teams.length < 2;
@@ -388,12 +389,13 @@ function forClient(D, c) {
   const uses = m => dailyIds.has(m.id) || Object.values(m.earn || {}).some(x => x[c] || x[c + 'Fails'] || x[c + 'Pay'])
     || (c === 'mm' ? some(m.q4) || some(m.mmp) : some(m.hf2))
     || (noData(m) && (D.clients || []).length === 1 && D.clients[0] === c);
-  const members = D.members.filter(uses).map(m => ({ ...m,
+  // Roster members carry their client (a person can be in one team for HelloFresh and another for Milkman).
+  const members = D.members.filter(m => m.client ? m.client === c : uses(m)).map(m => ({ ...m,
     earn: Object.fromEntries(Object.entries(m.earn || {}).filter(([, x]) => x[c] || x[c + 'Fails'] || x[c + 'Pay'])
       .map(([we, x]) => [we, { sales: x[c] || 0, fails: x[c + 'Fails'] || 0, pay: x[c + 'Pay'] || 0 }])),
     q4: c === 'mm' ? m.q4 : {}, mmp: c === 'mm' ? m.mmp : {}, hf2: c === 'hf' ? m.hf2 : {} }));
   const split = (D.weeks[0] || {})[c + 'Pay'] !== undefined;   // older uploads only split sales by client
-  return { ...D, client: c, members, subteams: [...new Set(members.map(m => m.sub).filter(Boolean))].sort(),
+  return { ...D, client: c, members, parent: D.tree && D.tree[c] ? D.tree[c].path : D.parent, subteams: [...new Set(members.map(m => m.sub).filter(Boolean))].sort(),
     // Leave out weeks whose earnings sheet for this client hasn't arrived yet (older uploads have no sheets list).
     weeks: D.weeks.filter(w => !D.sheets || (D.sheets[w.we] || []).includes(c)).map(w => ({ we: w.we, sales: w[c] || 0, fails: split ? w[c + 'Fails'] : null, pay: split ? w[c + 'Pay'] : null, active: split ? w[c + 'Active'] : null })),
     q4: c === 'mm' ? D.q4 : [], mmp: c === 'mm' ? D.mmp : [], hf2: c === 'hf' ? D.hf2 : [],

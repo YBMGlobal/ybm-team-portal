@@ -384,19 +384,19 @@ const CLIENT = { hf: 'HelloFresh / Green Chef', mm: 'Modern Milkman' };
 function forClient(D, c) {
   const some = o => Object.values(o || {}).some(x => x && Object.values(x).some(Boolean));
   const dailyIds = new Set(((D.daily || {}).people || []).filter(p => p.client === c && p.id).map(p => p.id));
-  const noData = m => !some(m.earn) && !some(m.q4) && !some(m.mmp) && !some(m.hf2) && !((D.daily || {}).people || []).some(p => p.id === m.id);
+  const noData = m => !some(m.earn) && !some(m.q4) && !some(m.q4p) && !some(m.mmp) && !some(m.hf2) && !some(m.hf2p) && !((D.daily || {}).people || []).some(p => p.id === m.id);
   const uses = m => dailyIds.has(m.id) || Object.values(m.earn || {}).some(x => x[c] || x[c + 'Fails'] || x[c + 'Pay'])
-    || (c === 'mm' ? some(m.q4) || some(m.mmp) : some(m.hf2))
+    || (c === 'mm' ? some(m.q4) || some(m.q4p) || some(m.mmp) : some(m.hf2) || some(m.hf2p))
     || (noData(m) && (D.clients || []).length === 1 && D.clients[0] === c);
   const members = D.members.filter(uses).map(m => ({ ...m,
     earn: Object.fromEntries(Object.entries(m.earn || {}).filter(([, x]) => x[c] || x[c + 'Fails'] || x[c + 'Pay'])
       .map(([we, x]) => [we, { sales: x[c] || 0, fails: x[c + 'Fails'] || 0, pay: x[c + 'Pay'] || 0 }])),
-    q4: c === 'mm' ? m.q4 : {}, mmp: c === 'mm' ? m.mmp : {}, hf2: c === 'hf' ? m.hf2 : {} }));
+    q4: c === 'mm' ? m.q4 : {}, q4p: c === 'mm' ? m.q4p : {}, mmp: c === 'mm' ? m.mmp : {}, hf2: c === 'hf' ? m.hf2 : {}, hf2p: c === 'hf' ? m.hf2p : {} }));
   const split = (D.weeks[0] || {})[c + 'Pay'] !== undefined;   // older uploads only split sales by client
   return { ...D, client: c, members, subteams: [...new Set(members.map(m => m.sub).filter(Boolean))].sort(),
     // Leave out weeks whose earnings sheet for this client hasn't arrived yet (older uploads have no sheets list).
     weeks: D.weeks.filter(w => !D.sheets || (D.sheets[w.we] || []).includes(c)).map(w => ({ we: w.we, sales: w[c] || 0, fails: split ? w[c + 'Fails'] : null, pay: split ? w[c + 'Pay'] : null, active: split ? w[c + 'Active'] : null })),
-    q4: c === 'mm' ? D.q4 : [], mmp: c === 'mm' ? D.mmp : [], hf2: c === 'hf' ? D.hf2 : [],
+    q4: c === 'mm' ? D.q4 : [], q4p: c === 'mm' ? D.q4p : [], mmp: c === 'mm' ? D.mmp : [], hf2: c === 'hf' ? D.hf2 : [], hf2p: c === 'hf' ? D.hf2p : [],
     daily: D.daily && { ...D.daily, people: D.daily.people.filter(p => p.client === c) } };
 }
 
@@ -637,7 +637,9 @@ function dailyView(el, D) {
   }
   setup();
 }
-// ---- Delivery quality page: Modern Milkman 4th-delivery and HelloFresh 2nd-box exports, by week or by month
+// ---- Delivery quality page: Modern Milkman 4th week and HelloFresh 2nd box, by week or by month.
+// Worked out from the earnings sheets (each sign-up's URN matched to its later 4th delivery / 2nd box); q4p / hf2p hold
+// the sign-up weeks that aren't final yet. Milkman pays the 4th delivery 8 weeks after sign-up, so those weeks have no rate.
 function qualityView(el, D) {
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const fInt = n => n == null ? '–' : Math.round(n).toLocaleString('en-GB');
@@ -646,16 +648,22 @@ function qualityView(el, D) {
   const mon = (ym, o) => new Date(ym + '-15T12:00:00Z').toLocaleDateString('en-GB', { month: o ? 'short' : 'long', year: o ? undefined : 'numeric', timeZone: 'UTC' });
   const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) {} };
   // Each client measures quality at a different point: Modern Milkman at the 4th weekly delivery, HelloFresh at the 2nd box.
+  const both = (a, b) => [...(a || []), ...(b || []).map(q => ({ ...q, pend: true }))].sort((x, y) => x.we < y.we ? -1 : 1);
   const SRC = {
-    mm: { name: 'Modern Milkman', rows: D.q4 || [], mem: m => m.q4, b: 'fourth', band: v => v == null ? '' : v >= 70 ? 'good' : v >= 60 ? 'warn' : 'bad', goal: 70, key: ['70%+', '60–69%', 'Below 60%'], rateT: '4th delivery rate', bT: 'Still on in week 4', bS: 'Took a 4th week delivery', aS: 'Took a 1st week delivery', dS: 'No delivery in week 4',
+    mm: { name: 'Modern Milkman', rows: both(D.q4, D.q4p), mem: m => ({ ...m.q4, ...m.q4p }), showPend: false,
+          pendNote: 'Not final yet: Milkman pays the 4th delivery 8 weeks after sign-up, so these customers aren’t counted yet.', b: 'fourth', band: v => v == null ? '' : v >= 70 ? 'good' : v >= 60 ? 'warn' : 'bad', goal: 70, key: ['70%+', '60–69%', 'Below 60%'], rateT: '4th delivery rate', bT: 'Still on in week 4', bS: 'Took a 4th week delivery', aS: 'Took a 1st week delivery', dS: 'No delivery in week 4',
           note: 'Modern Milkman: of the customers signed up in a week, how many still took a delivery in their 4th week.' },
-    hf: { name: 'HelloFresh', rows: D.hf2 || [], mem: m => m.hf2, b: 'second', band: v => v == null ? '' : v >= 70 ? 'good' : v >= 65 ? 'warn' : 'bad', goal: 70, key: ['70%+', '65–69%', 'Below 65%'], rateT: '2nd box rate', bT: 'Got a 2nd box', bS: 'Took their 2nd box', aS: 'Got a 1st box', dS: 'No 2nd box',
-          note: 'HelloFresh: of the customers signed up in a week, how many went on to take their 2nd box. The latest weeks can still rise while 2nd boxes go out.' },
+    hf: { name: 'HelloFresh', rows: both(D.hf2, D.hf2p), mem: m => ({ ...m.hf2, ...m.hf2p }), showPend: true,
+          pendNote: 'Not final yet: 2nd boxes for these sign-ups are still being paid, so this rate will rise.', b: 'second', band: v => v == null ? '' : v >= 70 ? 'good' : v >= 65 ? 'warn' : 'bad', goal: 70, key: ['70%+', '65–69%', 'Below 65%'], rateT: '2nd box rate', bT: 'Got a 2nd box', bS: 'Took their 2nd box', aS: 'Got a 1st box', dS: 'No 2nd box',
+          note: 'HelloFresh: of the customers signed up in a week, how many went on to take their 2nd box.' },
   };
   const have = Object.keys(SRC).filter(k => SRC[k].rows.some(q => q.first > 0));
   if (!have.length) return;
-  let client = have.includes(ls('ybm-q-client')) ? ls('ybm-q-client') : have[0], S, Q, teamQ;
+  let client = have.includes(ls('ybm-q-client')) ? ls('ybm-q-client') : have[0], S, Q, teamQ, pendW;
   const rate = x => x && x.first ? x[S.b] / x.first * 100 : null;
+  // A period is "not final" when any of its sign-up weeks is; Milkman shows no rate for those, HelloFresh shows it greyed.
+  const isPend = p => p.weeks.some(we => pendW.has(we)), noRate = p => isPend(p) && !S.showPend;
+  const prate = (x, p) => noRate(p) ? null : rate(x), pband = (v, p) => isPend(p) ? 'ghost' : S.band(v);
   const sum = (weeks, get) => weeks.reduce((a, we) => { const x = get(we); if (x) { a.first += x.first; a[S.b] += x[S.b]; } return a; }, { first: 0, [S.b]: 0 });
   // A period is one sign-up week, or a calendar month of sign-up weeks grouped by week-ending date.
   const periods = m => {
@@ -679,27 +687,28 @@ function qualityView(el, D) {
   el.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { client = b.dataset.c; ls('ybm-q-client', client); setup(); });
   selEl.onchange = () => { sel = selEl.value; draw(); };
   function setup() {
-    S = SRC[client]; Q = S.rows.filter(q => q.first > 0); teamQ = Object.fromEntries(Q.map(q => [q.we, q]));
+    S = SRC[client]; Q = S.rows.filter(q => q.first > 0); teamQ = Object.fromEntries(Q.map(q => [q.we, q])); pendW = new Set(Q.filter(q => q.pend).map(q => q.we));
     el.className = 'view brand-' + client; $q('logo').src = LOGO[client]; $q('logo').alt = S.name;
-    P = periods(mode); sel = P[P.length - 1].key;
+    P = periods(mode); P.forEach(p => { if (isPend(p)) p.label += ' (not final)'; });
+    sel = (P.filter(p => !isPend(p)).pop() || P[P.length - 1]).key;   // open on the latest final period
     el.querySelectorAll('[data-m]').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === mode));
     el.querySelectorAll('[data-c]').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === client));
-    $q('note').textContent = S.note + ' Monthly adds up the sign-up weeks that end in that month.';
+    $q('note').textContent = S.note + ' Monthly adds up the sign-up weeks that end in that month.' + (pendW.size ? ' Periods marked “not final” are still filling in.' : '');
     $q('key').innerHTML = `<b>${S.rateT}:</b>` + ['good', 'warn', 'bad'].map((c, i) => `<span><i class="${c}"></i>${S.key[i]}</span>`).join('');
     selEl.innerHTML = ''; P.slice().reverse().forEach(p => selEl.add(new Option(p.label, p.key))); selEl.value = sel;
     draw();
   }
   function draw() {
     const i = P.findIndex(p => p.key === sel), p = P[i], pp = P[i - 1];
-    const t = sum(p.weeks, we => teamQ[we]), r = rate(t), rp = pp ? rate(sum(pp.weeks, we => teamQ[we])) : null;
-    const d = rp == null || r == null ? p.label : `<span class="${r >= rp ? 'up' : 'down'}">${r >= rp ? '▲' : '▼'} ${Math.abs(r - rp).toFixed(1)} pts</span> vs ${esc(pp.label)}`;
+    const t = sum(p.weeks, we => teamQ[we]), r = prate(t, p), rp = pp && !isPend(p) && !isPend(pp) ? rate(sum(pp.weeks, we => teamQ[we])) : null, nr = noRate(p);
+    const d = isPend(p) ? esc(S.pendNote) : rp == null || r == null ? p.label : `<span class="${r >= rp ? 'up' : 'down'}">${r >= rp ? '▲' : '▼'} ${Math.abs(r - rp).toFixed(1)} pts</span> vs ${esc(pp.label)}`;
     $q('tiles').innerHTML = `
-      <div class="tile"><div class="k">${S.rateT}</div><div class="v ${S.band(r)}">${fPct(r)}</div><div class="s">${d}</div></div>
+      <div class="tile"><div class="k">${S.rateT}</div><div class="v ${isPend(p) ? '' : S.band(r)}">${nr ? 'Not final' : fPct(r)}</div><div class="s">${d}</div></div>
       <div class="tile"><div class="k">New customers</div><div class="v">${fInt(t.first)}</div><div class="s">${S.aS}</div></div>
-      <div class="tile"><div class="k">${S.bT}</div><div class="v">${fInt(t[S.b])}</div><div class="s">${S.bS}</div></div>
-      <div class="tile"><div class="k">Dropped off</div><div class="v">${fInt(Math.max(0, t.first - t[S.b]))}</div><div class="s">${S.dS}</div></div>`;
-    $q('ctitle').textContent = `${S.rateT} by ${mode} · dashed line is the ${S.goal}% target`;
-    chart($q('chart'), P.map(x => ({ key: x.key, label: x.short, full: x.label, y: rate(sum(x.weeks, we => teamQ[we])) })).map(v => ({ ...v, c: S.band(v.y) })));
+      <div class="tile"><div class="k">${S.bT}</div><div class="v">${nr ? '–' : fInt(t[S.b])}</div><div class="s">${S.bS}</div></div>
+      <div class="tile"><div class="k">Dropped off</div><div class="v">${nr ? '–' : fInt(Math.max(0, t.first - t[S.b]))}</div><div class="s">${S.dS}</div></div>`;
+    $q('ctitle').textContent = `${S.rateT} by ${mode} · dashed line is the ${S.goal}% target` + (pendW.size ? ` · ${S.showPend ? 'grey bars' : 'empty weeks'} aren’t final yet` : '');
+    chart($q('chart'), P.map(x => ({ key: x.key, label: x.short, full: x.label, y: prate(sum(x.weeks, we => teamQ[we]), x) })).map((v, i) => ({ ...v, c: pband(v.y, P[i]) })));
     $q('ttitle').textContent = `Your team · ${p.label}`;
     table(p);
   }
@@ -716,24 +725,25 @@ function qualityView(el, D) {
         : `<text class="axis val" x="${cx}" y="${y(v.y) - 5}" text-anchor="middle">${Math.round(v.y)}%</text>`;
       const lastL = i === vals.length - 1;
       if ((i % k === 0 && vals.length - 1 - i >= k) || lastL) s += `<text class="axis${v.key === sel ? ' on' : ''}" x="${lastL && k > 1 ? w - R : cx}" y="${h - 6}" text-anchor="${lastL && k > 1 ? 'end' : 'middle'}">${esc(v.label)}</text>`;
-      s += `<rect class="hit" x="${L + i * bw}" y="${T}" width="${bw}" height="${h - T - B}" data-i="${i}"><title>${esc(v.full)}: ${fPct(v.y)}</title></rect>`;
+      s += `<rect class="hit" x="${L + i * bw}" y="${T}" width="${bw}" height="${h - T - B}" data-i="${i}"><title>${esc(v.full)}: ${v.y == null && v.c === 'ghost' ? 'not final yet' : fPct(v.y)}</title></rect>`;
     });
     box.innerHTML = s + '</svg>';
     box.querySelectorAll('.hit').forEach(r => r.onclick = () => { sel = selEl.value = vals[+r.dataset.i].key; draw(); });
   }
   function table(p) {
     const rows = D.members.map(m => ({ name: m.name, leader: m.leader, sub: m.sub || '', ...sum(p.weeks, we => (S.mem(m) || {})[we]) }))
-      .filter(r => r.first > 0).map(r => ({ ...r, kept: r[S.b], rate: rate(r), lost: Math.max(0, r.first - r[S.b]) }));
+      .filter(r => r.first > 0).map(r => ({ ...r, kept: r[S.b], rate: prate(r, p), lost: Math.max(0, r.first - r[S.b]) }));
+    const nr = noRate(p), pd = isPend(p);
     const others = D.members.length - rows.length;
     rows.sort((a, b) => sortKey === 'name' ? sortDir * a.name.localeCompare(b.name) : (sortDir * (a[sortKey] - b[sortKey]) || a.name.localeCompare(b.name)));
     const cols = [{ k: 'name', t: 'Name' }, { k: 'rate', t: S.rateT, n: 1 }, { k: 'first', t: 'New customers', n: 1 }, { k: 'kept', t: S.bT, n: 1 }, { k: 'lost', t: 'Dropped off', n: 1 }];
     const tb = el.querySelector('.qtbl');
     tb.tHead.innerHTML = '<tr>' + cols.map(c => `<th class="${c.n ? 'n' : ''}"><button data-k="${c.k}" ${sortKey === c.k ? `aria-sort="${sortDir > 0 ? 'ascending' : 'descending'}"` : ''}>${c.t}</button></th>`).join('') + '</tr>';
     tb.tBodies[0].innerHTML = rows.length ? rows.map(r => `<tr><td><div class="who"><span>${esc(r.name)}${r.leader ? '<span class="lead">Leader</span>' : ''}</span><small>${esc(r.sub)}</small></div></td>
-      <td class="n">${r.rate == null ? '–' : `<span class="pill ${S.band(r.rate)}">${fPct(r.rate)}</span>`}</td><td class="n">${fInt(r.first)}</td><td class="n">${fInt(r.kept)}</td><td class="n">${fInt(r.lost)}</td></tr>`).join('')
+      <td class="n">${nr ? '<span class="dim">Not final</span>' : r.rate == null ? '–' : `<span class="pill ${pd ? '' : S.band(r.rate)}">${fPct(r.rate)}</span>`}</td><td class="n">${fInt(r.first)}</td><td class="n">${nr ? '–' : fInt(r.kept)}</td><td class="n">${nr ? '–' : fInt(r.lost)}</td></tr>`).join('')
       : `<tr><td colspan="5" class="dim">Nobody in this team had ${S.name} sign-ups in ${esc(p.label)}.</td></tr>`;
     tb.tHead.querySelectorAll('button').forEach(b => b.onclick = () => { if (sortKey === b.dataset.k) sortDir = -sortDir; else { sortKey = b.dataset.k; sortDir = sortKey === 'name' ? 1 : -1; } table(p); });
-    $q('tnote').textContent = others ? `${others} other ${others === 1 ? 'person has' : 'people have'} no ${S.name} sign-ups in this ${mode}.` : '';
+    $q('tnote').textContent = (pd ? S.pendNote + ' ' : '') + (others ? `${others} other ${others === 1 ? 'person has' : 'people have'} no ${S.name} sign-ups in this ${mode}.` : '');
   }
   setup();
 }
@@ -834,7 +844,7 @@ function doorsView(el, D) {
 function pageTabs(root, D) {
   const bar = root.querySelector('.pagetabs'), has = a => (a || []).some(x => x.first > 0 || x.sales > 0);
   const views = { daily: el => dailyView(el, D), main: () => {}, quality: el => qualityView(el, D), doors: el => doorsView(el, D) };
-  const ok = { daily: !!(D.daily && D.daily.people.length), main: true, quality: has(D.q4) || has(D.hf2), doors: has(D.mmp) };
+  const ok = { daily: !!(D.daily && D.daily.people.length), main: true, quality: has(D.q4) || has(D.hf2) || has(D.q4p) || has(D.hf2p), doors: has(D.mmp) };
   const tabs = Object.keys(views).filter(t => ok[t]);
   bar.querySelectorAll('button').forEach(b => b.hidden = !ok[b.dataset.tab]);
   Object.keys(views).forEach(t => { const v = root.querySelector(`[data-view="${t}"]`); v.hidden = t !== 'main'; if (ok[t] && t !== 'main') views[t](v); });
